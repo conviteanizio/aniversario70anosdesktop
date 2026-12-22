@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <meta name="description" content="Convite desktop — 70 anos do Anizio. Conteúdo sincronizado com o convite oficial.">
+  <title>Convite — 70 anos do Anizio | Desktop</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0a0a0b; }
+    #official-site { display: block; width: 100%; height: 100%; border: 0; background: #0a0a0b; }
+    #desktop-loading { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 30px; background: #0a0a0b; color: #f3eee7; font: 600 15px/1.5 Arial, sans-serif; text-align: center; }
+    #desktop-loading[hidden] { display: none; }
+    #sync-notice { display: none; position: fixed; z-index: 50; right: 18px; bottom: 18px; max-width: min(440px, calc(100vw - 36px)); padding: 12px 15px; border: 1px solid #d6a84c; background: #111113; color: #f3eee7; font: 13px/1.45 Arial, sans-serif; box-shadow: 0 10px 36px #0009; }
+    #sync-notice.visible { display: block; }
+    #sync-notice button { margin-left: 10px; border: 0; padding: 8px 10px; background: #e30613; color: #fff; font-weight: 700; cursor: pointer; }
+    #sync-notice .dismiss { background: transparent; color: #d6a84c; }
+  </style>
+</head>
+<body>
+  <iframe id="official-site" title="Convite oficial de 70 anos do Anizio — versão desktop"></iframe>
+  <div id="desktop-loading" role="status" aria-live="polite">Carregando o convite oficial mais recente…</div>
+  <div id="sync-notice" role="status" aria-live="polite"></div>
+  <script>
+    (() => {
+      'use strict';
+      const frame = document.getElementById('official-site');
+      const notice = document.getElementById('sync-notice');
+      const loading = document.getElementById('desktop-loading');
+      const API = 'https://api.github.com/repos/conviteanizio/aniversario70anos/commits?path=index.html&per_page=1';
+      const RAW = 'https://raw.githubusercontent.com/conviteanizio/aniversario70anos/';
+      let signature = '';
+      let reloadPending = false;
+      let pendingSource = '';
+      let loadedOnce = false;
+      let lastChecked = 0;
+
+      const desktopCss = `
+        html { scroll-behavior: smooth !important; scroll-padding-top: 82px !important; }
+        body { overflow-x: hidden !important; }
+        .page { overflow: visible !important; }
+        .topbar {
+          position: fixed !important; inset: 0 0 auto !important; width: 100% !important;
+          height: 82px !important; padding: 0 clamp(28px, 5vw, 88px) !important;
+          display: grid !important; grid-template-columns: auto minmax(320px, 1fr) auto auto !important;
+          gap: clamp(14px, 2vw, 34px) !important; align-items: center !important;
+          background: rgb(8 8 9 / .94) !important; backdrop-filter: blur(10px) !important;
+          z-index: 100 !important;
+        }
+        .desktop-nav { display: flex !important; gap: clamp(16px, 2.2vw, 36px) !important; justify-content: center !important; }
+        .desktop-nav a { color: #cfc7c0 !important; font: 700 10px/1.2 Arial, sans-serif !important; letter-spacing: .16em !important; text-transform: uppercase !important; white-space: nowrap !important; border: 0 !important; }
+        .desktop-nav a:hover { color: white !important; border-bottom: 2px solid #e30613 !important; }
+        .topnote, .admin-link { white-space: nowrap !important; }
+        .admin-link { font-size: 10px !important; }
+        .hero {
+          min-height: max(720px, 100vh) !important; height: auto !important;
+          display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+          align-items: center !important; gap: clamp(42px, 5vw, 92px) !important;
+          padding: 145px clamp(54px, 7vw, 120px) 100px !important;
+          background: radial-gradient(850px 560px at 78% 46%, rgb(227 6 19 / .20), transparent 66%), linear-gradient(180deg,#050506,#0a0a0b) !important;
+          position: relative !important; overflow: hidden !important;
+        }
+        .hero::before { content: '' !important; position: absolute !important; inset: 0 !important; pointer-events: none !important; background: repeating-linear-gradient(-32deg, rgb(227 6 19 / .035) 0 2px, transparent 2px 46px) !important; }
+        .hero-content {
+          position: relative !important; inset: auto !important; grid-column: 1 !important; grid-row: 1 !important;
+          width: 100% !important; max-width: 760px !important; min-width: 0 !important;
+          transform: none !important; z-index: 2 !important; align-self: center !important;
+        }
+        .hero-content .kicker, .hero-content h1, .hero .stamp, .hero .bottomline { display: block !important; }
+        .hero-content .kicker { position: static !important; font-size: 10px !important; }
+        .hero-content .script {
+          position: static !important; inset: auto !important; width: auto !important; max-width: 100% !important;
+          margin: 25px 0 16px !important; transform: rotate(-4deg) !important; text-align: left !important;
+          font-size: clamp(43px, 4vw, 72px) !important; line-height: 1.08 !important; white-space: nowrap !important;
+        }
+        .hero-content h1 { position: static !important; text-align: left !important; font-size: clamp(54px, 5.6vw, 92px) !important; line-height: .9 !important; letter-spacing: -.075em !important; max-width: 100% !important; }
+        .hero-content h1 span { font-size: 1em !important; letter-spacing: -.08em !important; white-space: nowrap !important; }
+        .hero-content h1 em { display: block !important; margin-top: 4px !important; font-size: clamp(77px, 7.4vw, 130px) !important; letter-spacing: -.065em !important; white-space: nowrap !important; }
+        .hero-content h1 em small, .hero-content h1 em .hero-name { font-size: .32em !important; letter-spacing: -.035em !important; margin-left: 3px !important; }
+        .hero-content .herocopy {
+          position: static !important; inset: auto !important; width: auto !important; max-width: 560px !important;
+          margin: 25px 0 28px !important; transform: none !important; text-align: left !important;
+          font-size: clamp(16px, 1.3vw, 21px) !important; line-height: 1.6 !important;
+        }
+        .hero-content .cta { position: static !important; inset: auto !important; transform: none !important; white-space: nowrap !important; }
+        .desktop-hero-art {
+          display: block !important; grid-column: 2 !important; grid-row: 1 !important; justify-self: center !important;
+          align-self: center !important; width: min(100%, 680px) !important; max-height: calc(100vh - 180px) !important;
+          object-fit: contain !important; border: 1px solid rgb(214 168 76 / .65) !important;
+          box-shadow: 0 0 0 9px #0a0a0b, 0 0 0 10px rgb(255 255 255 / .08), 0 38px 100px rgb(227 6 19 / .28) !important;
+          transform: rotate(1deg) !important; position: relative !important; z-index: 1 !important;
+        }
+        .hero .stamp { position: absolute !important; top: auto !important; bottom: 65px !important; left: calc(50% + 12px) !important; right: auto !important; width: 128px !important; height: 128px !important; z-index: 3 !important; }
+        .hero .bottomline { position: absolute !important; left: clamp(54px, 7vw, 120px) !important; bottom: 26px !important; right: auto !important; font-size: 10px !important; z-index: 2 !important; }
+        .eventbar { display: flex !important; flex-direction: row !important; align-items: stretch !important; justify-content: center !important; gap: 0 !important; padding: 28px clamp(32px, 7vw, 116px) !important; }
+        .event { flex: 1 1 0 !important; min-width: 0 !important; justify-content: center !important; gap: 18px !important; padding: 0 clamp(16px, 2.5vw, 38px) !important; }
+        .event strong { font-size: clamp(19px, 1.7vw, 28px) !important; white-space: nowrap !important; }
+        .event .icon { flex: 0 0 62px !important; width: 62px !important; height: 62px !important; }
+        .eventbar .divider { display: block !important; flex: 0 0 1px !important; width: 1px !important; }
+        .bring { justify-content: center !important; padding: 25px 24px !important; }
+        .bring strong { font-size: clamp(19px, 1.7vw, 25px) !important; }
+        .story { grid-template-columns: .8fr 2.2fr 1fr !important; gap: clamp(26px, 4vw, 65px) !important; padding: 105px clamp(42px, 7vw, 120px) !important; }
+        .story .side { grid-column: auto !important; margin: 0 !important; }
+        .story h2 { font-size: clamp(40px, 4.4vw, 72px) !important; }
+        .story p { font-size: 16px !important; }
+        .rsvp { display: grid !important; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) !important; align-items: center !important; gap: clamp(42px, 6vw, 100px) !important; padding: 100px clamp(50px, 8vw, 138px) !important; }
+        .rsvp-intro p { max-width: 410px !important; }
+        .card { margin: 0 !important; padding: clamp(30px, 3vw, 48px) !important; }
+        .footer { justify-content: space-between !important; padding: 50px clamp(50px, 8vw, 138px) !important; }
+        .sitefooter { align-items: center !important; flex-direction: row !important; gap: 20px !important; padding: 24px clamp(32px, 7vw, 116px) !important; }
+        .modalbox { width: min(1180px, calc(100% - 40px)) !important; max-width: 1180px !important; padding: 50px !important; }
+        .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .tablewrap { max-height: 420px !important; }
+        @media (max-width: 1200px) {
+          .topbar { grid-template-columns: auto 1fr auto !important; gap: 18px !important; }
+          .desktop-nav { gap: 14px !important; }
+          .topnote { display: none !important; }
+          .hero { gap: 34px !important; padding-left: 42px !important; padding-right: 42px !important; }
+          .hero-content .script { font-size: clamp(40px, 4vw, 58px) !important; }
+          .hero-content h1 { font-size: clamp(52px, 5.8vw, 72px) !important; }
+          .hero-content h1 em { font-size: clamp(73px, 7.3vw, 96px) !important; }
+          .hero .bottomline { left: 42px !important; }
+          .story { grid-template-columns: 1fr 2fr !important; }
+          .story .side { grid-column: 2 !important; }
+          .rsvp { padding-left: 48px !important; padding-right: 48px !important; }
+        }
+        @media (max-width: 900px) {
+          .topbar { height: 68px !important; grid-template-columns: auto 1fr auto !important; padding: 0 22px !important; }
+          .desktop-nav { display: none !important; }
+          .hero { display: grid !important; grid-template-columns: minmax(0,1fr) !important; min-height: auto !important; padding: 105px 26px 75px !important; }
+          .hero-content { grid-column: 1 !important; grid-row: 1 !important; }
+          .desktop-hero-art { grid-column: 1 !important; grid-row: 2 !important; width: min(100%, 600px) !important; max-height: none !important; margin: 24px auto 0 !important; }
+          .hero .stamp { left: 20px !important; bottom: 35px !important; }
+          .hero .bottomline { left: 26px !important; bottom: 14px !important; }
+          .eventbar { flex-direction: column !important; gap: 18px !important; padding: 24px !important; }
+          .event { justify-content: flex-start !important; padding: 0 !important; }
+          .eventbar .divider { display: none !important; }
+          .story { grid-template-columns: 1fr !important; gap: 24px !important; padding: 72px 26px !important; }
+          .story .side { grid-column: auto !important; }
+          .rsvp { grid-template-columns: 1fr !important; gap: 34px !important; padding: 72px 26px !important; }
+          .stats { grid-template-columns: repeat(2, minmax(0,1fr)) !important; }
+        }
+        @media (max-width: 600px) {
+          .hero-content .script { font-size: clamp(38px, 10vw, 56px) !important; }
+          .hero-content h1 { font-size: clamp(40px, 10vw, 58px) !important; }
+          .hero-content h1 em { font-size: clamp(68px, 16vw, 92px) !important; }
+          .hero-content h1 em small, .hero-content h1 em .hero-name { font-size: .29em !important; }
+          .hero-actions { display: flex !important; flex-direction: column !important; align-items: flex-start !important; gap: 12px !important; }
+          .hero .stamp { width: 88px !important; height: 88px !important; bottom: 24px !important; }
+          .form-row { grid-template-columns: 1fr !important; }
+          .footer { align-items: flex-start !important; flex-direction: column !important; gap: 18px !important; }
+          .sitefooter { align-items: flex-start !important; flex-direction: column !important; }
+          .modalbox { padding: 42px 20px 24px !important; }
+          .stats { grid-template-columns: 1fr !important; }
+          .actions { align-items: flex-start !important; flex-direction: column !important; }
+        }
+      `;
+
+      function installDesktopView() {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc || !doc.querySelector('.hero')) return;
+          const hero = doc.querySelector('.hero');
+          const content = doc.querySelector('.hero-content');
+          const topbar = doc.querySelector('.topbar');
+          if (!content || !topbar) return;
+
+          if (!hero.querySelector('.desktop-hero-art')) {
+            const background = getComputedStyle(hero).backgroundImage;
+            const match = background.match(/url\((['"]?)(data:image\/[\s\S]*?)\1\)/);
+            if (match) {
+              const art = doc.createElement('img');
+              art.className = 'desktop-hero-art';
+              art.alt = 'Arte comemorativa dos 70 anos do Anizio';
+              art.src = match[2];
+              content.insertAdjacentElement('afterend', art);
+            }
+          }
+
+          let style = doc.getElementById('desktop-adaptation-styles');
+          if (!style) {
+            style = doc.createElement('style');
+            style.id = 'desktop-adaptation-styles';
+            style.textContent = desktopCss;
+            doc.head.appendChild(style);
+          }
+
+          if (!doc.querySelector('.desktop-nav')) {
+            const nav = doc.createElement('nav');
+            nav.className = 'desktop-nav';
+            nav.setAttribute('aria-label', 'Navegação do convite');
+            nav.innerHTML = '<a href="#inicio">Convite</a><a href="#evento">O evento</a><a href="#historia">História</a><a href="#confirmar">Confirmar presença</a>';
+            const brand = topbar.querySelector('.brand');
+            if (brand) brand.insertAdjacentElement('afterend', nav); else topbar.prepend(nav);
+          }
+
+          const eventbar = doc.querySelector('.eventbar');
+          const story = doc.querySelector('.story');
+          if (eventbar && !eventbar.id) eventbar.id = 'evento';
+          if (story && !story.id) story.id = 'historia';
+
+          doc.querySelectorAll('a[href^="#"]').forEach((link) => {
+            if (link.dataset.desktopAnchorHandled) return;
+            link.dataset.desktopAnchorHandled = 'true';
+            link.addEventListener('click', (event) => {
+              const id = link.getAttribute('href').slice(1);
+              const target = doc.getElementById(id);
+              if (!target) return;
+              event.preventDefault();
+              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          });
+
+        } catch (error) {
+          console.error('Não foi possível aplicar o modo desktop ao convite oficial.', error);
+        }
+      }
+
+      function reloadOfficial(source) {
+        if (!source) return;
+        frame.srcdoc = source;
+        notice.classList.remove('visible');
+      }
+
+      function hasUnsavedInput() {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc) return false;
+          const modal = doc.querySelector('.modal');
+          if (modal && !modal.hidden) return true;
+          return Array.from(doc.querySelectorAll('input, textarea')).some((input) => {
+            if (input.id === 'peopleCount' && input.value === '1') return false;
+            return Boolean(input.value && input.value.trim());
+          });
+        } catch (_) { return true; }
+      }
+
+      function announceUpdate(source) {
+        if (hasUnsavedInput()) {
+          pendingSource = source;
+          notice.textContent = 'Uma nova versão oficial foi detectada. Para não perder dados preenchidos, ela será aplicada ao concluir.';
+          notice.classList.add('visible');
+          reloadPending = true;
+          return;
+        }
+        notice.textContent = 'Nova versão oficial detectada. Atualizando…';
+        notice.classList.add('visible');
+        setTimeout(() => reloadOfficial(source), 500);
+      }
+
+      async function getLatestCommit() {
+        const response = await fetch(API + '&desktop-check=' + Date.now(), {
+          cache: 'no-store', headers: { 'Accept': 'application/vnd.github+json' }
+        });
+        if (!response.ok) throw new Error('Não foi possível verificar o repositório oficial.');
+        const commits = await response.json();
+        if (!Array.isArray(commits) || !commits[0] || !commits[0].sha) throw new Error('O repositório não retornou a versão do convite.');
+        return commits[0].sha;
+      }
+
+      async function fetchOfficialHtml(commit) {
+        const response = await fetch(RAW + commit + '/index.html', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Não foi possível carregar o HTML oficial.');
+        const source = await response.text();
+        if (!source.includes('class="hero"') || !source.includes('class="hero-content"')) throw new Error('A estrutura do convite oficial mudou e precisa ser revisada.');
+        return source;
+      }
+
+      async function checkForUpdate(force = false) {
+        const now = Date.now();
+        if (!force && now - lastChecked < 45000) return;
+        lastChecked = now;
+        try {
+          const next = await getLatestCommit();
+          if (next === signature) return;
+          const source = await fetchOfficialHtml(next);
+          signature = next;
+          if (!loadedOnce) {
+            loadedOnce = true;
+            frame.srcdoc = source;
+            return;
+          }
+          announceUpdate(source);
+        } catch (error) {
+          if (!loadedOnce) {
+            loading.innerHTML = 'Não foi possível carregar o convite atualizado. Verifique sua conexão e tente novamente. <button type="button" style="margin-left:10px;padding:10px 14px;border:0;background:#e30613;color:white;font-weight:bold;cursor:pointer" onclick="location.reload()">Tentar novamente</button>';
+          }
+          console.warn('Sincronização com o site oficial indisponível temporariamente.', error);
+        }
+      }
+
+      frame.addEventListener('load', () => {
+        if (!loadedOnce) return;
+        installDesktopView();
+        loading.hidden = true;
+      });
+
+      function checkPending() {
+        if (reloadPending && pendingSource && !hasUnsavedInput()) {
+          reloadPending = false;
+          const source = pendingSource;
+          pendingSource = '';
+          reloadOfficial(source);
+        }
+      }
+      notice.addEventListener('click', checkPending);
+      setInterval(() => { if (reloadPending) checkPending(); }, 5000);
+      checkForUpdate(true);
+      setInterval(() => checkForUpdate(), 300000);
+      window.addEventListener('focus', () => checkForUpdate());
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+    })();
+  </script>
+</body>
+</html>
