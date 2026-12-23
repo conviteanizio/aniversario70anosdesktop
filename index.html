@@ -30,6 +30,7 @@
       const loading = document.getElementById('desktop-loading');
       const API = 'https://api.github.com/repos/conviteanizio/aniversario70anos/commits?path=index.html&per_page=1';
       const RAW = 'https://raw.githubusercontent.com/conviteanizio/aniversario70anos/';
+      const OFFICIAL = 'https://conviteanizio.github.io/aniversario70anos/index.html';
       let signature = '';
       let reloadPending = false;
       let pendingSource = '';
@@ -260,11 +261,45 @@
       }
 
       async function fetchOfficialHtml(commit) {
-        const response = await fetch(RAW + commit + '/index.html', { cache: 'no-store' });
+        const response = await fetch(RAW + commit + '/index.html?desktop=' + Date.now(), { cache: 'no-store' });
         if (!response.ok) throw new Error('Não foi possível carregar o HTML oficial.');
         const source = await response.text();
         if (!source.includes('class="hero"') || !source.includes('class="hero-content"')) throw new Error('A estrutura do convite oficial mudou e precisa ser revisada.');
         return source;
+      }
+
+      function sourceHash(source) {
+        let hash = 2166136261;
+        for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619);
+        return source.length + ':' + (hash >>> 0);
+      }
+
+      function isInvitation(source) {
+        return source.includes('class="hero"') && source.includes('class="hero-content"');
+      }
+
+      async function getLatestSnapshot() {
+        try {
+          const commit = await getLatestCommit();
+          const source = await fetchOfficialHtml(commit);
+          return { signature: 'commit:' + commit, source };
+        } catch (apiError) {
+          const fallbacks = [
+            OFFICIAL + '?desktop-refresh=' + Date.now(),
+            RAW + 'main/index.html?desktop-refresh=' + Date.now()
+          ];
+          let lastError = apiError;
+          for (const url of fallbacks) {
+            try {
+              const response = await fetch(url, { cache: 'no-store' });
+              if (!response.ok) throw new Error('HTTP ' + response.status);
+              const source = await response.text();
+              if (!isInvitation(source)) throw new Error('O HTML recebido não parece ser o convite.');
+              return { signature: 'source:' + sourceHash(source), source };
+            } catch (error) { lastError = error; }
+          }
+          throw new Error('A API, o site oficial e o arquivo público do GitHub não responderam: ' + lastError.message);
+        }
       }
 
       async function checkForUpdate(force = false) {
@@ -272,19 +307,18 @@
         if (!force && now - lastChecked < 45000) return;
         lastChecked = now;
         try {
-          const next = await getLatestCommit();
-          if (next === signature) return;
-          const source = await fetchOfficialHtml(next);
-          signature = next;
+          const snapshot = await getLatestSnapshot();
+          if (snapshot.signature === signature) return;
+          signature = snapshot.signature;
           if (!loadedOnce) {
             loadedOnce = true;
-            frame.srcdoc = source;
+            frame.srcdoc = snapshot.source;
             return;
           }
-          announceUpdate(source);
+          announceUpdate(snapshot.source);
         } catch (error) {
           if (!loadedOnce) {
-            loading.innerHTML = 'Não foi possível carregar o convite atualizado. Verifique sua conexão e tente novamente. <button type="button" style="margin-left:10px;padding:10px 14px;border:0;background:#e30613;color:white;font-weight:bold;cursor:pointer" onclick="location.reload()">Tentar novamente</button>';
+            loading.innerHTML = 'Não consegui buscar o convite pela sincronização. <a href="' + OFFICIAL.replace('/index.html', '/') + '" target="_blank" rel="noopener" style="color:#d6a84c">Abrir o site oficial</a> ou <button type="button" style="margin-left:10px;padding:10px 14px;border:0;background:#e30613;color:white;font-weight:bold;cursor:pointer" onclick="location.reload()">Tentar novamente</button>';
           }
           console.warn('Sincronização com o site oficial indisponível temporariamente.', error);
         }
